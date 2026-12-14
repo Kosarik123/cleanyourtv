@@ -1,4 +1,4 @@
-name: Build APK
+ name: Build APK
 
 on:
   workflow_dispatch:
@@ -18,12 +18,64 @@ jobs:
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: platforms;android-34 build-tools;34.0.0
+      - name: Add Bluetooth button
+        working-directory: launcher
+        run: |
+          python3 - <<'PY'
+          import pathlib
+
+          def patch(path, anchor, new, before=False):
+              p = pathlib.Path(path)
+              s = p.read_text(encoding="utf-8")
+              assert s.count(anchor) == 1, f"{path}: {anchor!r} found {s.count(anchor)} times"
+              p.write_text(s.replace(anchor, new + anchor if before else anchor + new), encoding="utf-8")
+
+          main = "app/src/main/"
+
+          button = """<TextView
+                              android:id="@+id/btnBluetooth"
+                              style="@style/TopButton"
+                              android:text="Bluetooth"
+                              android:drawableStart="@drawable/ic_bluetooth"
+                              android:nextFocusDown="@+id/grid" />
+
+                          """
+          for layout in ("res/layout/activity_main.xml", "res/layout-iw/activity_main.xml"):
+              p = pathlib.Path(main + layout)
+              s = p.read_text(encoding="utf-8")
+              at = s.rindex("<TextView", 0, s.index('android:id="@+id/btnWifi"'))
+              p.write_text(s[:at] + button + s[at:], encoding="utf-8")
+
+          patch(main + "java/com/gathin/tvhome/MainActivity.java",
+                "        btnVpn.setOnClickListener(v -> openVpnPill());\n",
+                "        findViewById(R.id.btnBluetooth).setOnClickListener(\n"
+                "                v -> open(systemIntent(Settings.ACTION_BLUETOOTH_SETTINGS)));\n")
+
+          patch(main + "AndroidManifest.xml",
+                "            <action android:name=\"android.settings.WIFI_SETTINGS\" />\n        </intent>\n",
+                "        <intent>\n            <action android:name=\"android.settings.BLUETOOTH_SETTINGS\" />\n        </intent>\n")
+
+          pathlib.Path(main + "res/drawable/ic_bluetooth.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="22dp" android:height="22dp"
+              android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFFFF"
+                  android:pathData="M17.71,7.71L12,2h-1v7.59L6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 11,14.41V22h1l5.71,-5.71 -4.3,-4.29 4.3,-4.29zM13,5.83l1.88,1.88L13,9.59V5.83zM14.88,16.29L13,18.17v-3.76l1.88,1.88z" />
+          </vector>
+          """, encoding="utf-8")
+          print("Bluetooth button added")
+          PY
       - name: Build
         working-directory: launcher
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease
       - uses: actions/upload-artifact@v4
+        with:
+          name: cleanyourtv-apk
+          path: launcher/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+   - uses: actions/upload-artifact@v4
         with:
           name: cleanyourtv-apk
           path: launcher/app/build/outputs/apk/release/app-release.apk
